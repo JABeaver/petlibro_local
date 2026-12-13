@@ -79,9 +79,7 @@ class PetlibroAttributeEntity(PetlibroDeviceEntity):
         # The app sends filterLedSwitch=True even when switching off.
         await self._coordinator.async_send_command(
             CMD_ATTR_SET,
-            filterLedSwitch=True,
-            **{self._state_key: state},
-            **self._fields,
+            **{self._state_key: state, **self._fields, "filterLedSwitch": True},
         )
         self._attr_is_on = state
         self.async_write_ha_state()

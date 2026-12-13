@@ -292,7 +292,12 @@ class PetlibroCoordinator:
         **payload: Any,
     ) -> dict[str, Any] | None:
         msg_id = uuid.uuid4().hex
-        payload.update(cmd=cmd, ts=int(time.time() * 1000), msgId=msg_id)
+        payload = {
+            "cmd": cmd,
+            **payload,
+            "ts": int(time.time() * 1000),
+            "msgId": msg_id,
+        }
         future = self.hass.loop.create_future() if expect_ack else None
         if future is not None:
             self._pending_acks[msg_id] = future
