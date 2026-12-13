@@ -1,0 +1,8 @@
+[project]
+name = "cli"
+version = "0.1.0"
+description = "Publish raw commands to the feeder over MQTT"
+requires-python = ">=3.13"
+dependencies = [
+    "paho-mqtt>=2.0.0",
+]
