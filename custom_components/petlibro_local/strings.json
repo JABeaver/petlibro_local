@@ -11,7 +11,7 @@
         },
         "data_description": {
           "model": "Device model (e.g., PLAF103)",
-          "serial": "Device serial number (e.g., AF01013100028744B9099Z)"
+          "serial": "Device serial number (e.g., AF01013100000000A0000Z)"
         }
       }
     },

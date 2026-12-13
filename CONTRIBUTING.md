@@ -24,6 +24,65 @@ $ mosquitto_sub -h <broker> -v -t 'dl/PLAF103/#'
 
 Your serial number appears in the MQTT topics, so redact it if you prefer.
 
+## Protocol
+
+The feeder connects to `mqtt.us.petlibro.com:1883` using plaintext MQTT 3.1 with static
+credentials and no per-device authorisation. All topics are derived from the model and serial
+number:
+
+```
+dl/<model>/<serial>/device/service/sub     commands out
+dl/<model>/<serial>/device/service/post    command acks in
+dl/<model>/<serial>/device/event/post      events in
+dl/<model>/<serial>/device/event/sub       event acks out
+dl/<model>/<serial>/device/heart/post      heartbeat in
+dl/<model>/<serial>/device/ntp/post        time requests in
+dl/<model>/<serial>/device/ntp/sub         time replies out
+```
+
+The feeder publishes at QoS 1 and **retries every event until something acknowledges it**, and
+keeps asking for the time until something answers. A broker that only listens makes it
+republish forever. So the integration:
+
+- acks every event on `device/event/sub` with `code: 0`, retransmissions included
+- does **not** ack the device's answer to `ATTR_GET_SERVICE` (which also arrives on
+  `device/event/post`): the device reads that ack as a new request and answers again, in a
+  loop about twice a second
+- answers `NTP` requests with the current time and the Home Assistant time zone's UTC offset
+- answers the boot-time `GET_FEEDING_PLAN_EVENT`. An empty `plans` array is an *answer*, not an
+  acknowledgement: it erases the on-device schedule, so the default reply is a bare `code: 0`
+- requests the full device state on start-up and whenever the feeder reboots
+- watches `device/service/post` for the device's verdict on each command, so a command that
+  does not land raises an error instead of silently doing nothing
+
+`Grain Dispensed` events also carry `feed_type` (`1` scheduled, `2` manual) and `plan_id`.
+
+Everything here comes from observed traffic of one `PLAF103`. `DEVICE_REBOOT` has never been
+observed on the wire and is unverified. A fuller write-up of the capture setup and every
+observed command, including which payloads are confirmed versus inferred, is in
+[`research/WRITEUP.md`](research/WRITEUP.md). See [`research/`](research/) for the notes and
+tools used along the way.
+
+### Sending raw commands
+
+`petlibro_local.send_command` publishes onto the command topic, for exploring the protocol from
+Developer Tools:
+
+```yaml
+action: petlibro_local.send_command
+target:
+  device_id: <device>
+data:
+  cmd: ATTR_SET_SERVICE
+  payload:
+    volume: 30
+  wait_for_ack: true
+```
+
+`cmd`, `ts` and `msgId` are filled in for you. With `wait_for_ack` on (the default) the action
+fails if the device does not acknowledge within 8 seconds. Turn it off for commands the device
+does not answer, such as `DEVICE_REBOOT`.
+
 ## Code structure
 
 Everything lives in `custom_components/petlibro_local/`:
