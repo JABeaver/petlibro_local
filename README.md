@@ -1,7 +1,7 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/j4n-e4t/petlibro_local/main/brands/custom_integrations/petlibro_local/[EMAIL]">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/j4n-e4t/petlibro_local/main/brands/custom_integrations/petlibro_local/icon-monochrome-alt.png">
   <img src="https://raw.githubusercontent.com/j4n-e4t/petlibro_local/main/brands/custom_integrations/petlibro_local/icon.png" alt="Petlibro Local logo" width="128" height="128">
 </picture>
 
