@@ -1,13 +1,16 @@
 """Coordinator for the Petlibro Local integration."""
+
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
 import time
+import uuid
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from homeassistant.components import mqtt
@@ -28,60 +31,34 @@ from .const import (
     CONF_FEEDING_PLAN_REPLY,
     CONF_MODEL,
     CONF_SERIAL,
-    DEFAULT_FEEDING_PLAN_REPLY,
     DOMAIN,
     FEEDING_PLAN_REPLY_EMPTY,
     MAINTENANCE_KEYS,
     SEEN_EVENT_CACHE_SIZE,
+    get_topics,
 )
-from .helpers import PetlibroCommandError, new_msg_id, publish_command, publish_payload
+from .helpers import PetlibroCommandError, publish_payload
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class PetlibroCoordinator:
-    """Coordinator for managing shared MQTT subscriptions.
+    """Share one set of MQTT subscriptions per feeder."""
 
-    Subscribes to the device's four outbound topics once and dispatches parsed
-    messages to registered listeners, avoiding duplicate subscriptions and
-    redundant JSON parsing.
-
-    It also holds the broker side of the protocol the device expects an answer
-    to. The device publishes at QoS 1 and retries every event until something
-    acks it on ``device/event/sub``, and it asks for the time on
-    ``device/ntp/post`` until it gets a reply on ``device/ntp/sub``. Without
-    those answers the feeder republishes forever.
-    """
-
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        entry: ConfigEntry,
-        topics: dict[str, str],
-    ) -> None:
-        """Initialize the coordinator.
-
-        Args:
-            hass: Home Assistant instance.
-            entry: Config entry for this device.
-            topics: Dictionary of MQTT topics.
-        """
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
-        self.topics = topics
+        self.serial = entry.data[CONF_SERIAL]
+        self.topics = get_topics(entry.data[CONF_MODEL], self.serial)
 
         self._event_listeners: list[Callable[[dict[str, Any]], None]] = []
-        self._heartbeat_listeners: list[Callable[[dict[str, Any]], None]] = []
-        self._availability_listeners: list[Callable[[bool], None]] = []
-        self._maintenance_listeners: dict[
-            str, list[Callable[[datetime | None], None]]
-        ] = {key: [] for key in MAINTENANCE_KEYS}
-
+        self._availability_listeners: list[Callable[[], None]] = []
+        self._maintenance_listeners: dict[str, list[Callable[[], None]]] = {
+            key: [] for key in MAINTENANCE_KEYS
+        }
         self._unsubscribes: list[Callable[[], None]] = []
-        self._device_state: dict[str, Any] = {}
-        self._maintenance: dict[str, datetime | None] = dict.fromkeys(
-            MAINTENANCE_KEYS
-        )
+        self.device_state: dict[str, Any] = {}
+        self.maintenance: dict[str, datetime | None] = dict.fromkeys(MAINTENANCE_KEYS)
 
         # msgId -> future resolved by the device's ack on device/service/post
         self._pending_acks: dict[str, asyncio.Future[dict[str, Any]]] = {}
@@ -92,123 +69,35 @@ class PetlibroCoordinator:
             maxlen=SEEN_EVENT_CACHE_SIZE
         )
 
-        self._available = False
+        self.available = False
         self._cancel_availability: Callable[[], None] | None = None
-
-    @property
-    def device_state(self) -> dict[str, Any]:
-        """Return the merged device state built from ATTR_PUSH_EVENT pushes."""
-        return self._device_state
-
-    @property
-    def available(self) -> bool:
-        """Return True while the device is heartbeating."""
-        return self._available
-
-    @property
-    def _feeding_plan_reply(self) -> str:
-        """Return how GET_FEEDING_PLAN_EVENT should be answered."""
-        return self.entry.options.get(
-            CONF_FEEDING_PLAN_REPLY, DEFAULT_FEEDING_PLAN_REPLY
-        )
-
-    # ------------------------------------------------------------------
-    # Listener registration
-    # ------------------------------------------------------------------
 
     def register_event_listener(
         self, listener: Callable[[dict[str, Any]], None]
     ) -> Callable[[], None]:
-        """Register a listener for event messages.
-
-        Args:
-            listener: Callback function that receives parsed payload.
-
-        Returns:
-            Unsubscribe function.
-        """
-        return self._register(self._event_listeners, listener)
-
-    def register_heartbeat_listener(
-        self, listener: Callable[[dict[str, Any]], None]
-    ) -> Callable[[], None]:
-        """Register a listener for heartbeat messages.
-
-        Args:
-            listener: Callback function that receives parsed payload.
-
-        Returns:
-            Unsubscribe function.
-        """
-        return self._register(self._heartbeat_listeners, listener)
+        self._event_listeners.append(listener)
+        return partial(self._event_listeners.remove, listener)
 
     def register_availability_listener(
-        self, listener: Callable[[bool], None]
+        self, listener: Callable[[], None]
     ) -> Callable[[], None]:
-        """Register a listener notified when the device appears or goes quiet.
-
-        Args:
-            listener: Callback function that receives the new availability.
-
-        Returns:
-            Unsubscribe function.
-        """
-        return self._register(self._availability_listeners, listener)
+        self._availability_listeners.append(listener)
+        return partial(self._availability_listeners.remove, listener)
 
     def register_maintenance_listener(
-        self, key: str, listener: Callable[[datetime | None], None]
+        self, key: str, listener: Callable[[], None]
     ) -> Callable[[], None]:
-        """Register a listener for one maintenance timestamp.
-
-        Args:
-            key: One of the MAINTENANCE_KEYS.
-            listener: Callback function that receives the new value.
-
-        Returns:
-            Unsubscribe function.
-        """
-        return self._register(self._maintenance_listeners[key], listener)
-
-    @staticmethod
-    def _register(
-        listeners: list[Callable[..., None]], listener: Callable[..., None]
-    ) -> Callable[[], None]:
-        """Append a listener and return its unsubscribe callback."""
-        listeners.append(listener)
-
-        def unsubscribe() -> None:
-            if listener in listeners:
-                listeners.remove(listener)
-
-        return unsubscribe
-
-    # ------------------------------------------------------------------
-    # Maintenance timestamps (Home Assistant side bookkeeping)
-    # ------------------------------------------------------------------
-
-    def get_maintenance(self, key: str) -> datetime | None:
-        """Return a maintenance timestamp, or None if never recorded."""
-        return self._maintenance[key]
+        self._maintenance_listeners[key].append(listener)
+        return partial(self._maintenance_listeners[key].remove, listener)
 
     @callback
     def set_maintenance(self, key: str, value: datetime | None) -> None:
-        """Set a maintenance timestamp and notify its entity.
-
-        Args:
-            key: One of the MAINTENANCE_KEYS.
-            value: The new timestamp, or None to clear it.
-        """
-        self._maintenance[key] = value
+        self.maintenance[key] = value
         for listener in list(self._maintenance_listeners[key]):
-            listener(value)
+            listener()
         _LOGGER.debug("Maintenance timestamp %s set to %s", key, value)
 
-    # ------------------------------------------------------------------
-    # Setup / teardown
-    # ------------------------------------------------------------------
-
     async def async_setup(self) -> None:
-        """Subscribe to the device's outbound topics."""
         for topic_key, handler in (
             ("event", self._event_received),
             ("heartbeat", self._heartbeat_received),
@@ -225,8 +114,8 @@ class PetlibroCoordinator:
         # message from it flips availability and re-requests.
         await self.async_request_state()
 
-    async def async_unload(self) -> None:
-        """Unsubscribe from MQTT topics and cancel timers."""
+    @callback
+    def unload(self) -> None:
         for unsubscribe in self._unsubscribes:
             unsubscribe()
         self._unsubscribes.clear()
@@ -240,23 +129,10 @@ class PetlibroCoordinator:
                 future.cancel()
         self._pending_acks.clear()
 
-    # ------------------------------------------------------------------
-    # Inbound message handlers
-    # ------------------------------------------------------------------
-
     @callback
     def _event_received(self, msg: mqtt.ReceiveMessage) -> None:
-        """Handle a message on device/event/post.
-
-        Every event carrying a msgId is acked on device/event/sub, including
-        retransmissions of events we have already seen -- the device retried
-        precisely because it did not get the first ack. Only the first copy is
-        dispatched to entities.
-
-        The device also posts its answer to ATTR_GET_SERVICE here. That answer
-        is not acked: the device takes the ack as a fresh ATTR_GET_SERVICE and
-        answers again, about twice a second for as long as we keep acking.
-        """
+        # Ack retries before deduplication. Acking ATTR_GET_SERVICE would
+        # start a loop because the feeder treats that ack as a new request.
         payload = self._parse(msg)
         if payload is None:
             return
@@ -275,7 +151,7 @@ class PetlibroCoordinator:
         if msg_id:
             self._seen_events.append(key)
 
-        self._device_state.update(payload)
+        self.device_state.update(payload)
 
         if cmd == CMD_DEVICE_START:
             self._handle_device_start(payload)
@@ -285,23 +161,14 @@ class PetlibroCoordinator:
 
     @callback
     def _heartbeat_received(self, msg: mqtt.ReceiveMessage) -> None:
-        """Handle a message on device/heart/post. Heartbeats are not acked."""
         payload = self._parse(msg)
         if payload is None or payload.get("cmd") != CMD_HEARTBEAT:
             return
 
         self._note_message()
 
-        for listener in list(self._heartbeat_listeners):
-            listener(payload)
-
     @callback
     def _ntp_received(self, msg: mqtt.ReceiveMessage) -> None:
-        """Handle a message on device/ntp/post.
-
-        The device asks for the time on boot and keeps asking until answered,
-        so reply with the same shape the vendor's broker did.
-        """
         payload = self._parse(msg)
         if payload is None or payload.get("cmd") != CMD_NTP:
             return
@@ -311,12 +178,6 @@ class PetlibroCoordinator:
 
     @callback
     def _service_ack_received(self, msg: mqtt.ReceiveMessage) -> None:
-        """Handle a message on device/service/post.
-
-        These are the device's acks for commands we sent. Resolving the pending
-        future here is what lets a command report success or failure instead of
-        silently doing nothing.
-        """
         payload = self._parse(msg)
         if payload is None:
             return
@@ -337,13 +198,10 @@ class PetlibroCoordinator:
 
     @callback
     def _parse(self, msg: mqtt.ReceiveMessage) -> dict[str, Any] | None:
-        """Parse a JSON MQTT payload, or None if it is not a JSON object."""
         try:
             payload = json.loads(msg.payload)
-        except (json.JSONDecodeError, TypeError, ValueError):
-            _LOGGER.warning(
-                "Invalid JSON on %s: %s", msg.topic, msg.payload
-            )
+        except (TypeError, ValueError):
+            _LOGGER.warning("Invalid JSON on %s: %s", msg.topic, msg.payload)
             return None
 
         if not isinstance(payload, dict):
@@ -354,7 +212,6 @@ class PetlibroCoordinator:
 
     @callback
     def _handle_device_start(self, payload: dict[str, Any]) -> None:
-        """Record firmware metadata and re-seed state after a device reboot."""
         self.hass.async_create_task(self.async_request_state())
 
         updates: dict[str, Any] = {}
@@ -370,22 +227,11 @@ class PetlibroCoordinator:
             return
 
         device_registry = dr.async_get(self.hass)
-        device = device_registry.async_get_device(
-            identifiers={(DOMAIN, self.entry.data[CONF_SERIAL])}
-        )
+        device = device_registry.async_get_device(identifiers={(DOMAIN, self.serial)})
         if device is not None:
             device_registry.async_update_device(device.id, **updates)
 
-    # ------------------------------------------------------------------
-    # Outbound protocol answers
-    # ------------------------------------------------------------------
-
     async def _async_ack_event(self, cmd: str, payload: dict[str, Any]) -> None:
-        """Ack one device event on device/event/sub.
-
-        Mirrors the vendor broker: the command name, the event's own msgId and
-        ``code: 0``, plus ``execStep`` echoed back for GRAIN_OUTPUT_EVENT.
-        """
         ack: dict[str, Any] = {
             "cmd": cmd,
             "ts": int(time.time() * 1000),
@@ -396,13 +242,13 @@ class PetlibroCoordinator:
         if exec_step := payload.get("execStep"):
             ack["execStep"] = exec_step
 
-        if cmd == CMD_GET_FEEDING_PLAN:
-            # The device is asking what its schedule should be. Answering with
-            # a plan list is authoritative: an empty one wipes the schedule
-            # stored on the device, which is only correct if Home Assistant
-            # owns all feeding. Off by default.
-            if self._feeding_plan_reply == FEEDING_PLAN_REPLY_EMPTY:
-                ack["plans"] = []
+        # Sending an empty plan explicitly erases the on-device schedule.
+        if (
+            cmd == CMD_GET_FEEDING_PLAN
+            and self.entry.options.get(CONF_FEEDING_PLAN_REPLY)
+            == FEEDING_PLAN_REPLY_EMPTY
+        ):
+            ack["plans"] = []
 
         try:
             await publish_payload(self.hass, self.topics["event_ack"], ack)
@@ -413,7 +259,6 @@ class PetlibroCoordinator:
         _LOGGER.debug("Acked %s (msgId %s)", cmd, payload["msgId"])
 
     async def _async_reply_ntp(self) -> None:
-        """Answer the device's NTP request on device/ntp/sub."""
         offset = dt_util.now().utcoffset() or timedelta(0)
         reply = {
             "cmd": CMD_NTP,
@@ -432,7 +277,6 @@ class PetlibroCoordinator:
         _LOGGER.debug("Answered NTP request with %s", reply)
 
     async def async_request_state(self) -> None:
-        """Ask the device for its full attribute state."""
         try:
             await self.async_send_command(CMD_ATTR_GET, expect_ack=False)
         except PetlibroCommandError as err:
@@ -447,35 +291,20 @@ class PetlibroCoordinator:
         expect_ack: bool = True,
         **payload: Any,
     ) -> dict[str, Any] | None:
-        """Send a command and, by default, wait for the device to ack it.
-
-        Args:
-            cmd: Command name.
-            expect_ack: Wait for the ack on device/service/post. Set False for
-                commands the device cannot answer, such as DEVICE_REBOOT.
-            **payload: Additional payload fields.
-
-        Returns:
-            The device's ack payload, or None when not waiting for one.
-
-        Raises:
-            PetlibroCommandError: If the publish fails, the device does not ack
-                within COMMAND_ACK_TIMEOUT, or it acks with a non-zero code.
-        """
-        msg_id = new_msg_id()
-
-        if not expect_ack:
-            await publish_command(
-                self.hass, self.topics["command"], cmd, msg_id=msg_id, **payload
-            )
-            return None
-
-        future: asyncio.Future[dict[str, Any]] = self.hass.loop.create_future()
-        self._pending_acks[msg_id] = future
+        msg_id = uuid.uuid4().hex
+        payload = {
+            "cmd": cmd,
+            **payload,
+            "ts": int(time.time() * 1000),
+            "msgId": msg_id,
+        }
+        future = self.hass.loop.create_future() if expect_ack else None
+        if future is not None:
+            self._pending_acks[msg_id] = future
         try:
-            await publish_command(
-                self.hass, self.topics["command"], cmd, msg_id=msg_id, **payload
-            )
+            await publish_payload(self.hass, self.topics["command"], payload)
+            if future is None:
+                return None
             try:
                 async with asyncio.timeout(COMMAND_ACK_TIMEOUT):
                     ack = await future
@@ -490,19 +319,12 @@ class PetlibroCoordinator:
 
         code = ack.get("code")
         if code not in (0, None):
-            raise PetlibroCommandError(
-                f"Device rejected {cmd} with code {code}"
-            )
+            raise PetlibroCommandError(f"Device rejected {cmd} with code {code}")
 
         return ack
 
-    # ------------------------------------------------------------------
-    # Availability
-    # ------------------------------------------------------------------
-
     @callback
     def _note_message(self) -> None:
-        """Mark the device as alive and restart the silence timer."""
         if self._cancel_availability:
             self._cancel_availability()
 
@@ -510,11 +332,11 @@ class PetlibroCoordinator:
             self.hass, AVAILABILITY_TIMEOUT, self._availability_timeout
         )
 
-        if self._available:
+        if self.available:
             return
 
-        self._available = True
-        _LOGGER.debug("Device %s is online", self.entry.data[CONF_SERIAL])
+        self.available = True
+        _LOGGER.debug("Device %s is online", self.serial)
         self._notify_availability()
 
         # We may have missed the boot-time state push while it was away.
@@ -522,22 +344,20 @@ class PetlibroCoordinator:
 
     @callback
     def _availability_timeout(self, _now: Any) -> None:
-        """Mark the device as unavailable after a period of silence."""
         self._cancel_availability = None
-        if not self._available:
+        if not self.available:
             return
 
-        self._available = False
+        self.available = False
         _LOGGER.debug(
             "No message from %s %s in %ss, marking unavailable",
             self.entry.data[CONF_MODEL],
-            self.entry.data[CONF_SERIAL],
+            self.serial,
             AVAILABILITY_TIMEOUT,
         )
         self._notify_availability()
 
     @callback
     def _notify_availability(self) -> None:
-        """Push the current availability to every listener."""
         for listener in list(self._availability_listeners):
-            listener(self._available)
+            listener()

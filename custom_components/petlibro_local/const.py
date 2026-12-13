@@ -8,43 +8,21 @@ CONF_MODEL = "model"
 CONF_SERIAL = "serial"
 CONF_FEEDING_PLAN_REPLY = "feeding_plan_reply"
 
-# How the integration answers the device's GET_FEEDING_PLAN_EVENT.
-#   ack_only -> {"code": 0} with no "plans" key: stops the retries without
-#               asserting anything about the on-device schedule.
-#   empty    -> {"code": 0, "plans": []}: also clears the schedule stored on
-#               the device, so only Home Assistant feeds it.
-FEEDING_PLAN_REPLY_ACK_ONLY = "ack_only"
+DEFAULT_FEEDING_PLAN_REPLY = "ack_only"
 FEEDING_PLAN_REPLY_EMPTY = "empty"
-FEEDING_PLAN_REPLY_OPTIONS = [FEEDING_PLAN_REPLY_ACK_ONLY, FEEDING_PLAN_REPLY_EMPTY]
-DEFAULT_FEEDING_PLAN_REPLY = FEEDING_PLAN_REPLY_ACK_ONLY
-
-TOPIC_BASE = "dl/{model}/{serial}/device"
-
-# Device -> broker
-TOPIC_EVENT_SUFFIX = "/event/post"
-TOPIC_HEARTBEAT_SUFFIX = "/heart/post"
-TOPIC_NTP_SUFFIX = "/ntp/post"
-TOPIC_SERVICE_ACK_SUFFIX = "/service/post"
-
-# Broker -> device
-TOPIC_COMMAND_SUFFIX = "/service/sub"
-TOPIC_EVENT_ACK_SUFFIX = "/event/sub"
-TOPIC_NTP_REPLY_SUFFIX = "/ntp/sub"
+FEEDING_PLAN_REPLY_OPTIONS = [DEFAULT_FEEDING_PLAN_REPLY, FEEDING_PLAN_REPLY_EMPTY]
 
 
 def get_topics(model: str, serial: str) -> dict[str, str]:
-    """Build MQTT topics from model and serial."""
-    base = TOPIC_BASE.format(model=model, serial=serial)
+    base = f"dl/{model}/{serial}/device"
     return {
-        # inbound (the device publishes here, we subscribe)
-        "event": base + TOPIC_EVENT_SUFFIX,
-        "heartbeat": base + TOPIC_HEARTBEAT_SUFFIX,
-        "ntp": base + TOPIC_NTP_SUFFIX,
-        "service_ack": base + TOPIC_SERVICE_ACK_SUFFIX,
-        # outbound (we publish here, the device subscribes)
-        "command": base + TOPIC_COMMAND_SUFFIX,
-        "event_ack": base + TOPIC_EVENT_ACK_SUFFIX,
-        "ntp_reply": base + TOPIC_NTP_REPLY_SUFFIX,
+        "event": f"{base}/event/post",
+        "heartbeat": f"{base}/heart/post",
+        "ntp": f"{base}/ntp/post",
+        "service_ack": f"{base}/service/post",
+        "command": f"{base}/service/sub",
+        "event_ack": f"{base}/event/sub",
+        "ntp_reply": f"{base}/ntp/sub",
     }
 
 
@@ -73,16 +51,13 @@ CMD_DEVICE_REBOOT = "DEVICE_REBOOT"
 CMD_ATTR_PUSH = "ATTR_PUSH_EVENT"
 CMD_GRAIN_OUTPUT = "GRAIN_OUTPUT_EVENT"
 CMD_DEVICE_START = "DEVICE_START_EVENT"
-CMD_DEVICE_LOG_REPORT = "DEVICE_LOG_REPORT_EVENT"
 CMD_GET_FEEDING_PLAN = "GET_FEEDING_PLAN_EVENT"
-CMD_DETECTION_EVENT = "DETECTION_EVENT"
 
 # Other
 CMD_HEARTBEAT = "HEARTBEAT"
 CMD_NTP = "NTP"
 
 # GRAIN_OUTPUT_EVENT execution steps
-GRAIN_STEP_START = "GRAIN_START"
 GRAIN_STEP_END = "GRAIN_END"
 
 # The device heartbeats about every 60s. Give it three misses before we call
