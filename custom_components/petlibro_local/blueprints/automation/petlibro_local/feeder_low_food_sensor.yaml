@@ -1,0 +1,48 @@
+# managed-by: petlibro_local (delete this line if you edit this file and do not want updates to overwrite it)
+blueprint:
+  name: Petlibro feeder low food sensor
+  description: >-
+    Sends a notification when the feeder's own low food sensor trips.
+  domain: automation
+  author: petlibro_local
+  input:
+    low_food_sensor:
+      name: Low food sensor
+      description: The feeder's "Low food" binary sensor.
+      selector:
+        entity:
+          filter:
+            - integration: petlibro_local
+              domain: binary_sensor
+    notify_action:
+      name: Notify action
+      description: >-
+        The action that sends the notification, for example notify.mobile_app_your_phone,
+        or a script that notifies several phones. It is called with title and message.
+      default: notify.mobile_app
+      selector:
+        text:
+    notification_title:
+      name: Notification title
+      default: Petlibro Granary Smart Pet Feeder
+      selector:
+        text:
+    notification_message:
+      name: Notification message
+      default: The feeder's low food sensor has tripped.
+      selector:
+        text:
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input low_food_sensor
+    to: "on"
+
+actions:
+  - action: !input notify_action
+    data:
+      title: !input notification_title
+      message: !input notification_message

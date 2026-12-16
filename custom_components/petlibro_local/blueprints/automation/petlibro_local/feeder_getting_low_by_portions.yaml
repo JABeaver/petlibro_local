@@ -1,0 +1,84 @@
+# managed-by: petlibro_local (delete this line if you edit this file and do not want updates to overwrite it)
+blueprint:
+  name: Petlibro feeder getting low (by portions)
+  description: >-
+    Sends a notification each time the feeder dispenses food once the portions
+    dispensed since the last refill have reached the number you choose. This
+    warns you well before the feeder's own low food sensor trips.
+  domain: automation
+  author: petlibro_local
+  input:
+    grain_dispensed_event:
+      name: Grain dispensed event
+      description: The feeder's "Grain Dispensed" event entity.
+      selector:
+        entity:
+          filter:
+            - integration: petlibro_local
+              domain: event
+    portions_counter:
+      name: Portions since refill
+      description: The feeder's "Portions since refill" number entity.
+      selector:
+        entity:
+          filter:
+            - integration: petlibro_local
+              domain: number
+    portions_threshold:
+      name: Notify from this many portions
+      description: Notify when the count since the last refill is at least this number.
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 100000
+          mode: box
+    notify_action:
+      name: Notify action
+      description: >-
+        The action that sends the notification, for example notify.mobile_app_your_phone,
+        or a script that notifies several phones. It is called with title, message
+        and data.url.
+      default: notify.mobile_app
+      selector:
+        text:
+    notification_title:
+      name: Notification title
+      default: Petlibro Granary Smart Pet Feeder
+      selector:
+        text:
+    dashboard_url:
+      name: Dashboard to open when the notification is tapped
+      default: /lovelace/feeder
+      selector:
+        text:
+
+mode: single
+max_exceeded: silent
+
+variables:
+  portions_counter: !input portions_counter
+  portions_threshold: !input portions_threshold
+
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: !input grain_dispensed_event
+    options:
+      event_type:
+        - grain_dispensed
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ states(portions_counter) | float(0) >= portions_threshold | float(0) }}
+
+actions:
+  - action: !input notify_action
+    data:
+      title: !input notification_title
+      message: >-
+        Feeder has dispensed {{ states(portions_counter) | float(0) | int }}
+        portions since the last refill.
+      data:
+        url: !input dashboard_url
