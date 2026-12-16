@@ -6,6 +6,8 @@
   ],
   "config_flow": true,
   "dependencies": [
+    "frontend",
+    "http",
     "mqtt"
   ],
   "documentation": "https://github.com/j4n-e4t/petlibro_local",
@@ -16,5 +18,5 @@
     "petlibro_local"
   ],
   "requirements": [],
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

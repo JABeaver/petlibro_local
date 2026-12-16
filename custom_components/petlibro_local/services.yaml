@@ -56,3 +56,67 @@ send_command:
       default: true
       selector:
         boolean:
+
+set_feeding_plans:
+  name: Set feeding plans
+  description: >-
+    Replace the feeder's whole feeding schedule. Times and days are in your
+    local time zone; they are converted for the feeder, which runs plans on
+    UTC. The list you send is the complete schedule, so include every plan you
+    want to keep. An empty list removes all plans.
+  fields:
+    device_id:
+      name: Device
+      description: The Petlibro device to set the schedule on.
+      required: true
+      selector:
+        device:
+          integration: petlibro_local
+    plans:
+      name: Plans
+      description: >-
+        List of plans. Each has time (local, quoted "HH:MM"), portions (1-10)
+        and optionally days (mon-sun or 1-7, default every day), audio (call
+        sound, default false), audio_times (1-5, default 2) and enabled
+        (default true).
+      required: true
+      example: >-
+        [{"time": "07:00", "portions": 3}, {"time": "18:30", "portions": 2,
+        "days": ["mon", "tue", "wed", "thu", "fri"]}]
+      selector:
+        object:
+    wait_for_ack:
+      name: Wait for acknowledgement
+      description: >-
+        Wait for the feeder to confirm it received the schedule and fail if it
+        does not. The schedule is saved either way.
+      required: false
+      default: true
+      selector:
+        boolean:
+
+get_feeding_plans:
+  name: Get feeding plans
+  description: >-
+    Return the schedule stored in Home Assistant and exactly what the feeder is
+    sent for it (UTC times and days).
+  fields:
+    device_id:
+      name: Device
+      description: The Petlibro device to read the schedule of.
+      required: true
+      selector:
+        device:
+          integration: petlibro_local
+
+sync_feeding_plans:
+  name: Sync feeding plans
+  description: Send the stored schedule to the feeder again.
+  fields:
+    device_id:
+      name: Device
+      description: The Petlibro device to send the schedule to.
+      required: true
+      selector:
+        device:
+          integration: petlibro_local

@@ -12,6 +12,9 @@
       },
       "mark_refilled": {
         "default": "mdi:grain"
+      },
+      "send_schedule": {
+        "default": "mdi:calendar-sync"
       }
     },
     "event": {
@@ -48,6 +51,14 @@
           "off": "mdi:volume-off"
         }
       }
+    },
+    "binary_sensor": {
+      "low_food": {
+        "default": "mdi:food-variant",
+        "state": {
+          "on": "mdi:food-variant-off"
+        }
+      }
     }
   },
   "services": {
@@ -56,6 +67,15 @@
     },
     "send_command": {
       "service": "mdi:console-line"
+    },
+    "set_feeding_plans": {
+      "service": "mdi:calendar-clock"
+    },
+    "get_feeding_plans": {
+      "service": "mdi:calendar-search"
+    },
+    "sync_feeding_plans": {
+      "service": "mdi:calendar-sync"
     }
   }
 }
