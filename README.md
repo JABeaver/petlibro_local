@@ -17,6 +17,7 @@ Local control of Petlibro pet feeders in Home Assistant. No cloud, no account, n
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=j4n-e4t&repository=petlibro_local&category=integration)
 
 <img src="https://raw.githubusercontent.com/j4n-e4t/petlibro_local/main/docs/images/device-page.png" alt="The feeder's device page in Home Assistant" width="800">
+<img src="https://raw.githubusercontent.com/j4n-e4t/petlibro_local/main/docs/images/dashboard_card.png" alt="The Home Assistant dashbaord card preview" width="800">
 
 </div>
 
